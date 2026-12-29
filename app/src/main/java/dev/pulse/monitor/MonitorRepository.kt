@@ -29,6 +29,7 @@ class MonitorRepository(context: Context) {
     private var previousAppCpu: AppCpuTimes? = null
     private var previousNetwork: NetworkCounters? = null
     private var previousGpuBusy: GpuBusy? = null
+    private var policyCoreFiles: Map<Int, File>? = null
 
     private val clockTicks: Long = runCatching {
         Os.sysconf(OsConstants._SC_CLK_TCK)
@@ -48,10 +49,11 @@ class MonitorRepository(context: Context) {
     }
 
     private fun readCpu(privileged: PrivilegedTelemetry): CpuSnapshot {
-        val currentTimes = readLines("/proc/stat")
+        val directTimes = readLines("/proc/stat")
             .filter { it.startsWith("cpu") }
             .mapNotNull { line -> CpuParser.parseTimes(line)?.let { line.substringBefore(' ') to it } }
             .toMap()
+        val currentTimes = directTimes + privileged.cpuTimes
         val previous = previousCpuTimes
         val statCoreIds = currentTimes.keys.mapNotNull { key ->
             key.removePrefix("cpu").toIntOrNull()
@@ -83,8 +85,19 @@ class MonitorRepository(context: Context) {
                 } else {
                     Reading.Unavailable(if (previous.isEmpty()) "正在采样" else "暂无增量")
                 }
-            } ?: Reading.Unavailable("未开放")
-            CoreSnapshot(id = id, usage = usage, frequencyKhz = readCoreFrequency(id, privileged))
+            } ?: Reading.Unavailable(
+                when {
+                    readTrimmed("/sys/devices/system/cpu/cpu$id/online") == "0" -> "离线"
+                    File("/sys/devices/system/cpu/cpu$id").exists() -> "无独立计数"
+                    else -> "未开放"
+                }
+            )
+            CoreSnapshot(
+                id = id,
+                usage = usage,
+                frequencyKhz = readCoreFrequency(id, privileged),
+                maxFrequencyKhz = readCoreMaxFrequency(id, privileged),
+            )
         }
         previousCpuTimes = currentTimes
 
@@ -102,11 +115,46 @@ class MonitorRepository(context: Context) {
         val root = "/sys/devices/system/cpu/cpu$id"
         if (readTrimmed("$root/online") == "0") return Reading.Unavailable("离线")
         val value = readTrimmed("$root/cpufreq/scaling_cur_freq")?.toLongOrNull()
+            ?: readTrimmed("$root/cpufreq/cpuinfo_cur_freq")?.toLongOrNull()
+            ?: readPolicyFrequency(id)
         return if (value != null && value > 0) {
             Reading.Value(value)
         } else {
-            Reading.Unavailable("未开放")
+            Reading.Unavailable(if (privileged.serviceUid != null) "ADB 已连接，节点不可读" else "未开放")
         }
+    }
+
+    private fun readCoreMaxFrequency(id: Int, privileged: PrivilegedTelemetry): Long? {
+        privileged.cpuMaxFrequenciesKhz[id]?.let { return it }
+        readTrimmed("/sys/devices/system/cpu/cpu$id/cpufreq/cpuinfo_max_freq")?.toLongOrNull()?.let { return it }
+        val files = policyCoreFiles ?: loadPolicyCoreFiles().also { policyCoreFiles = it }
+        return files[id]?.let { policy ->
+            readTrimmed("${policy.absolutePath}/cpuinfo_max_freq")?.toLongOrNull()
+        }
+    }
+
+    private fun readPolicyFrequency(id: Int): Long? {
+        val files = policyCoreFiles ?: loadPolicyCoreFiles().also { policyCoreFiles = it }
+        val directory = files[id] ?: return null
+        return listOf("scaling_cur_freq", "cpuinfo_cur_freq").firstNotNullOfOrNull { name ->
+            readTrimmed("${directory.absolutePath}/$name")?.toLongOrNull()
+        }
+    }
+
+    private fun loadPolicyCoreFiles(): Map<Int, File> {
+        val result = mutableMapOf<Int, File>()
+        val policies = runCatching {
+            File("/sys/devices/system/cpu/cpufreq").listFiles()?.filter { it.name.startsWith("policy") }
+        }.getOrNull().orEmpty()
+        policies.forEach { policy ->
+            val ids = listOf("affected_cpus", "related_cpus").firstNotNullOfOrNull { name ->
+                readTrimmed("${policy.absolutePath}/$name")
+            }?.let(CpuParser::parseCoreRanges).orEmpty().ifEmpty {
+                listOfNotNull(policy.name.removePrefix("policy").toIntOrNull())
+            }
+            ids.forEach { id -> result.putIfAbsent(id, policy) }
+        }
+        return result
     }
 
     private fun readAppCpuUsage(): Reading<Float> {
@@ -151,7 +199,7 @@ class MonitorRepository(context: Context) {
             ?: devfreqLoad
         val usage: Reading<Float> = directLoad?.let(::parsePercentage)?.let { value ->
             Reading.Value(value.coerceIn(0f, 100f))
-        } ?: readGpuBusyUsage(privileged.gpuBusy)
+        } ?: readGpuBusyUsage(privileged.gpuBusy, privileged.serviceUid != null)
 
         // Only read frequency nodes whose kernel interface is defined in Hz.
         val frequencyPaths = buildList {
@@ -165,7 +213,7 @@ class MonitorRepository(context: Context) {
         val frequency: Reading<Double> = frequencyHz
             ?.let(PrivilegedTelemetry::gpuFrequencyMHz)
             ?.let { Reading.Value(it) }
-            ?: Reading.Unavailable("未开放")
+            ?: Reading.Unavailable(if (privileged.serviceUid != null) "ADB 已连接，GPU 频率节点不可读" else "未开放")
         val driver = privileged.gpuDriver?.let { "$it · ADB/Root" } ?: when {
             directLoadPaths.any { File(it).exists() } || File("/sys/class/kgsl/kgsl-3d0").exists() -> "Qualcomm KGSL / 厂商节点"
             devfreq != null -> "devfreq：${devfreq.name}"
@@ -174,13 +222,13 @@ class MonitorRepository(context: Context) {
         return GpuSnapshot(usage, frequency, driver)
     }
 
-    private fun readGpuBusyUsage(privilegedBusy: Pair<Long, Long>?): Reading<Float> {
+    private fun readGpuBusyUsage(privilegedBusy: Pair<Long, Long>?, enhanced: Boolean): Reading<Float> {
         val values = privilegedBusy?.let { listOf(it.first, it.second) }
             ?: readTrimmed("/sys/class/kgsl/kgsl-3d0/gpubusy")
                 ?.split(Regex("\\s+"))
                 ?.mapNotNull(String::toLongOrNull)
         if (values == null || values.size < 2 || values[1] <= 0) {
-            return Reading.Unavailable("系统未开放 GPU 统计")
+            return Reading.Unavailable(if (enhanced) "ADB 已连接，GPU 节点不可读" else "系统未开放 GPU 统计")
         }
         val current = GpuBusy(values[0], values[1])
         val previous = previousGpuBusy

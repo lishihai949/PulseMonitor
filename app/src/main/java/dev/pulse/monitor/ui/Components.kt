@@ -1,5 +1,6 @@
 package dev.pulse.monitor.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -28,7 +29,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -262,35 +266,46 @@ fun SegmentedControl(
 }
 
 @Composable
-fun BottomTabBar(selectedTab: Int, onTabSelected: (Int) -> Unit) {
-    Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 0.dp) {
-        Column(modifier = Modifier.navigationBarsPadding()) {
-            Box(modifier = Modifier.fillMaxWidth().height(0.5.dp).background(MaterialTheme.colorScheme.outline))
-            Row(modifier = Modifier.fillMaxWidth().height(58.dp)) {
-                BottomTabItem(
-                    label = "监测",
-                    selected = selectedTab == 0,
-                    settingsIcon = false,
-                    modifier = Modifier.weight(1f),
-                    onClick = { onTabSelected(0) },
+fun FloatingDock(
+    selectedTab: Int,
+    onTabSelected: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val surface = MaterialTheme.colorScheme.surface
+    Surface(
+        modifier = modifier.fillMaxWidth().height(66.dp),
+        shape = RoundedCornerShape(28.dp),
+        color = surface.copy(alpha = 0.90f),
+        border = BorderStroke(0.7.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+        shadowElevation = 18.dp,
+    ) {
+        Box(
+            modifier = Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    listOf(surface.copy(alpha = 0.92f), surface.copy(alpha = 0.76f)),
                 )
-                BottomTabItem(
-                    label = "设置",
-                    selected = selectedTab == 1,
-                    settingsIcon = true,
-                    modifier = Modifier.weight(1f),
-                    onClick = { onTabSelected(1) },
-                )
+            )
+        ) {
+            Row(modifier = Modifier.fillMaxSize().padding(4.dp)) {
+                listOf("处理器", "内存", "电池", "设备", "设置").forEachIndexed { index, label ->
+                    DockItem(
+                        index = index,
+                        label = label,
+                        selected = selectedTab == index,
+                        onClick = { onTabSelected(index) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun BottomTabItem(
+private fun DockItem(
+    index: Int,
     label: String,
     selected: Boolean,
-    settingsIcon: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -298,34 +313,68 @@ private fun BottomTabItem(
     Column(
         modifier = modifier
             .fillMaxHeight()
+            .padding(horizontal = 2.dp, vertical = 3.dp)
+            .clip(RoundedCornerShape(19.dp))
+            .background(if (selected) color.copy(alpha = 0.12f) else Color.Transparent)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = onClick,
-            ),
+            )
+            .semantics { contentDescription = label },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Canvas(modifier = Modifier.size(23.dp)) {
-            if (settingsIcon) {
-                val ys = listOf(size.height * 0.25f, size.height * 0.5f, size.height * 0.75f)
-                val xs = listOf(size.width * 0.65f, size.width * 0.35f, size.width * 0.58f)
-                ys.forEachIndexed { index, y ->
-                    drawLine(color, Offset(size.width * 0.12f, y), Offset(size.width * 0.88f, y), 1.8.dp.toPx(), StrokeCap.Round)
-                    drawCircle(color, 2.8.dp.toPx(), Offset(xs[index], y))
+        Canvas(modifier = Modifier.size(22.dp)) {
+            val stroke = Stroke(1.7.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+            when (index) {
+                0 -> {
+                    drawRoundRect(
+                        color,
+                        topLeft = Offset(size.width * 0.22f, size.height * 0.22f),
+                        size = Size(size.width * 0.56f, size.height * 0.56f),
+                        cornerRadius = CornerRadius(3.dp.toPx()),
+                        style = stroke,
+                    )
+                    drawLine(color, Offset(size.width * 0.36f, size.height * 0.50f), Offset(size.width * 0.64f, size.height * 0.50f), 1.5.dp.toPx(), StrokeCap.Round)
                 }
-            } else {
-                val path = Path().apply {
-                    moveTo(size.width * 0.05f, size.height * 0.55f)
-                    lineTo(size.width * 0.28f, size.height * 0.55f)
-                    lineTo(size.width * 0.40f, size.height * 0.20f)
-                    lineTo(size.width * 0.59f, size.height * 0.82f)
-                    lineTo(size.width * 0.72f, size.height * 0.43f)
-                    lineTo(size.width * 0.95f, size.height * 0.43f)
+                1 -> {
+                    listOf(0.27f, 0.50f, 0.73f).forEachIndexed { row, y ->
+                        drawLine(color, Offset(size.width * 0.16f, size.height * y), Offset(size.width * 0.84f, size.height * y), 1.8.dp.toPx(), StrokeCap.Round)
+                        drawCircle(color, 2.3.dp.toPx(), Offset(size.width * (0.35f + row * 0.12f), size.height * y))
+                    }
                 }
-                drawPath(path, color, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+                2 -> {
+                    drawRoundRect(
+                        color,
+                        topLeft = Offset(size.width * 0.14f, size.height * 0.28f),
+                        size = Size(size.width * 0.66f, size.height * 0.44f),
+                        cornerRadius = CornerRadius(3.dp.toPx()),
+                        style = stroke,
+                    )
+                    drawLine(color, Offset(size.width * 0.84f, size.height * 0.41f), Offset(size.width * 0.84f, size.height * 0.59f), 2.4.dp.toPx(), StrokeCap.Round)
+                    drawLine(color, Offset(size.width * 0.25f, size.height * 0.50f), Offset(size.width * 0.65f, size.height * 0.50f), 2.2.dp.toPx(), StrokeCap.Round)
+                }
+                3 -> {
+                    drawRoundRect(
+                        color,
+                        topLeft = Offset(size.width * 0.28f, size.height * 0.10f),
+                        size = Size(size.width * 0.44f, size.height * 0.80f),
+                        cornerRadius = CornerRadius(4.dp.toPx()),
+                        style = stroke,
+                    )
+                    drawLine(color, Offset(size.width * 0.42f, size.height * 0.77f), Offset(size.width * 0.58f, size.height * 0.77f), 1.5.dp.toPx(), StrokeCap.Round)
+                }
+                else -> {
+                    val ys = listOf(size.height * 0.25f, size.height * 0.5f, size.height * 0.75f)
+                    val xs = listOf(size.width * 0.65f, size.width * 0.35f, size.width * 0.58f)
+                    ys.forEachIndexed { row, y ->
+                        drawLine(color, Offset(size.width * 0.12f, y), Offset(size.width * 0.88f, y), 1.8.dp.toPx(), StrokeCap.Round)
+                        drawCircle(color, 2.8.dp.toPx(), Offset(xs[row], y))
+                    }
+                }
             }
         }
-        Text(text = label, color = color, fontSize = 11.sp, modifier = Modifier.padding(top = 1.dp))
+        Text(text = label, color = color, fontSize = 10.sp, modifier = Modifier.padding(top = 1.dp))
     }
 }
