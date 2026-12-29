@@ -1,5 +1,6 @@
 package dev.pulse.monitor
 
+import android.os.Process
 import java.io.File
 import kotlin.system.exitProcess
 
@@ -10,6 +11,8 @@ class HardwareService : IHardwareService.Stub() {
     }
 
     override fun sampleHardware(): String = buildString {
+        appendLine("service_uid=${Process.myUid()}")
+        readProcStat()
         readCpuFrequencies()
         val devfreq = findGpuDevfreq()
         val kgslPresent = File("/sys/class/kgsl/kgsl-3d0").exists()
@@ -44,16 +47,51 @@ class HardwareService : IHardwareService.Stub() {
         val cores = runCatching {
             root.listFiles()?.filter { it.name.matches(Regex("cpu\\d+")) }
         }.getOrNull().orEmpty()
+        val reported = mutableSetOf<Int>()
+        val offline = mutableSetOf<Int>()
         cores.sortedBy { it.name.removePrefix("cpu").toIntOrNull() ?: -1 }.forEach { core ->
             val id = core.name.removePrefix("cpu").toIntOrNull() ?: return@forEach
             val online = readTrimmed(core.resolve("online").absolutePath)
             if (online == "0") {
+                offline += id
                 appendLine("cpu_offline_$id=1")
             } else {
-                readTrimmed(core.resolve("cpufreq/scaling_cur_freq").absolutePath)?.let { value ->
-                    appendLine("cpu_freq_$id=$value")
+                val value = readTrimmed(core.resolve("cpufreq/scaling_cur_freq").absolutePath)
+                    ?: readTrimmed(core.resolve("cpufreq/cpuinfo_cur_freq").absolutePath)
+                if (value != null && reported.add(id)) appendLine("cpu_freq_$id=$value")
+                readTrimmed(core.resolve("cpufreq/cpuinfo_max_freq").absolutePath)?.let { maximum ->
+                    appendLine("cpu_max_$id=$maximum")
                 }
             }
+        }
+
+        // Some devices expose policy-wide frequency even when cpuN/scaling_cur_freq is unavailable.
+        val policies = runCatching {
+            root.resolve("cpufreq").listFiles()?.filter { it.name.startsWith("policy") }
+        }.getOrNull().orEmpty()
+        policies.sortedBy { it.name }.forEach { policy ->
+            val ids = firstReadable(
+                policy.resolve("affected_cpus").absolutePath,
+                policy.resolve("related_cpus").absolutePath,
+            )?.let(CpuParser::parseCoreRanges).orEmpty().ifEmpty {
+                listOfNotNull(policy.name.removePrefix("policy").toIntOrNull())
+            }
+            val value = firstReadable(
+                policy.resolve("scaling_cur_freq").absolutePath,
+                policy.resolve("cpuinfo_cur_freq").absolutePath,
+            ) ?: return@forEach
+            ids.filter { it !in offline }.forEach { id ->
+                if (reported.add(id)) appendLine("cpu_freq_$id=$value")
+            }
+        }
+    }
+
+    private fun StringBuilder.readProcStat() {
+        val lines = runCatching { File("/proc/stat").readLines() }.getOrDefault(emptyList())
+        lines.filter { it.startsWith("cpu") }.forEach { line ->
+            val name = line.substringBefore(' ')
+            val values = line.substringAfter(' ', "").trim()
+            if (values.isNotEmpty()) appendLine("stat_$name=$values")
         }
     }
 

@@ -39,4 +39,15 @@ class PrivilegedTelemetryTest {
         assertEquals(0.0, PrivilegedTelemetry.gpuFrequencyMHz(0L)!!, 0.0)
         assertNull(PrivilegedTelemetry.gpuFrequencyMHz(-1L))
     }
+
+    @Test
+    fun parsesServiceIdentityMaxFrequencyAndPerCoreTimes() {
+        val result = PrivilegedTelemetry.parse(
+            "service_uid=2000\ncpu_max_0=1800000\nstat_cpu0=100 20 30 400 10 5 5 0 900 800"
+        )
+        assertEquals(2000, result.serviceUid)
+        assertEquals(1800000L, result.cpuMaxFrequenciesKhz[0])
+        assertEquals(570L, result.cpuTimes["cpu0"]?.total)
+        assertEquals(410L, result.cpuTimes["cpu0"]?.idle)
+    }
 }

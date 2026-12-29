@@ -26,6 +26,11 @@ class MainActivity : ComponentActivity() {
         monitorViewModel.start()
     }
 
+    override fun onResume() {
+        super.onResume()
+        monitorViewModel.refreshPermissions()
+    }
+
     override fun onStop() {
         monitorViewModel.stop()
         super.onStop()

@@ -30,4 +30,9 @@ class CpuParserTest {
         assertEquals(listOf(0, 1, 2, 3, 5, 6), CpuParser.parseCoreRanges("0-3,5-6"))
         assertEquals(emptyList<Int>(), CpuParser.parseCoreRanges("not-a-range"))
     }
+
+    @Test
+    fun parsesPolicyCoreListsWithSpaces() {
+        assertEquals(listOf(0, 1, 2, 5, 6), CpuParser.parseCoreRanges("0-2  5 6"))
+    }
 }

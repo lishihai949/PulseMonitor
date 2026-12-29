@@ -25,7 +25,7 @@ object CpuParser {
     }
 
     fun parseCoreRanges(value: String): List<Int> {
-        return value.trim().split(',').flatMap { part ->
+        return value.trim().split(Regex("[,\\s]+")).filter { it.isNotBlank() }.flatMap { part ->
             val bounds = part.split('-').mapNotNull { it.trim().toIntOrNull() }
             when (bounds.size) {
                 1 -> listOf(bounds[0])

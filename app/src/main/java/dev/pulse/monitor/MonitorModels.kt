@@ -9,6 +9,7 @@ data class CoreSnapshot(
     val id: Int,
     val usage: Reading<Float>,
     val frequencyKhz: Reading<Long>,
+    val maxFrequencyKhz: Long? = null,
 )
 
 data class CpuSnapshot(
@@ -91,4 +92,7 @@ data class MonitorUiState(
     val batteryHistory: List<Float> = emptyList(),
     val adbStatus: String = "Shizuku 未运行",
     val adbReady: Boolean = false,
+    val overlayKinds: Set<OverlayKind> = emptySet(),
+    val overlayStatus: String = "点按浮窗切换简要/详细，拖动调整位置",
+    val permissionVersion: Int = 0,
 )
